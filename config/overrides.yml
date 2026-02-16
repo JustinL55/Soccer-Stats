@@ -1,0 +1,10 @@
+# Manual reconciliation overrides.
+# Format:
+# - source_system: SPORTMONKS_XG
+#   entity_type: MATCH
+#   external_id: "123456"
+#   internal_id: "9b5f5a2a-cfe3-48ce-8d1e-8e6f03f8bc01"
+#   reason: "Postponed fixture duplicate"
+
+match_overrides: []
+team_overrides: []
