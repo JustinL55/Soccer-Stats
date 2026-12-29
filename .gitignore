@@ -10,10 +10,19 @@ __pycache__/
 cache/
 logs/
 probe_results/
+*.log
 
 # Generated dataset artifacts. Public Parquet tables belong on Hugging Face.
 # Kalshi observations stay local because Kalshi's Developer Agreement restricts redistribution.
 dataset_v0_1/local_kalshi/
 dataset_v0_1/public/
+dataset_v0_2/
 *.parquet
 *.jsonl
+local_kalshi/
+
+# v0.2 ESPN summary cache and Track B live-capture output
+v0_2/espn_cache/
+live_capture/data/
+live_capture/smoke_test/
+live_capture/upcoming_7d.json

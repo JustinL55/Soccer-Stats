@@ -41,6 +41,17 @@ def test_validate_dataset_help():
     assert "--dataset-dir" in stdout
 
 
+def test_v0_2_and_live_capture_help():
+    v0_2 = _run_help("v0_2/run_all.py")
+    assert "--refresh" in v0_2
+    assert "--root" in v0_2
+    fetch = _run_help("v0_2/fetch_espn.py")
+    assert "--cache" in fetch
+    recorder = _run_help("live_capture/recorder.py")
+    assert "--leagues" in recorder
+    assert "--out" in recorder
+
+
 def test_build_historical_argument_parsing():
     args = build_historical.parse_args(
         ["--stages", "build,validate", "--poly-months", "2026-12", "--workers", "2"]

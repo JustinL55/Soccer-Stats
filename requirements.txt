@@ -3,5 +3,6 @@ pandas==3.0.6
 pyarrow==27.0.0
 requests==2.34.2
 websockets==17.4
+duckdb==2.0.1
 pytest==9.2.0
 

@@ -33,10 +33,22 @@ def test_pipeline_scripts_compile():
         "scripts/validate_dataset.py",
         "scripts/sm_http.py",
         "scripts/common.py",
+        "v0_2/run_all.py",
+        "v0_2/fetch_espn.py",
+        "v0_2/build_stats.py",
+        "v0_2/build_timelines.py",
+        "v0_2/validate_v0_2.py",
+        "v0_2/paths.py",
+        "live_capture/recorder.py",
+        "live_capture/lc_common.py",
+        "live_capture/discovery.py",
+        "live_capture/books.py",
+        "live_capture/espn_live.py",
+        "live_capture/writer.py",
     ):
         py_compile.compile(str(ROOT / rel), doraise=True)
 
 
 def test_python_dependencies_import():
-    for name in ("numpy", "pandas", "pyarrow", "requests"):
+    for name in ("numpy", "pandas", "pyarrow", "requests", "websockets", "duckdb"):
         assert importlib.import_module(name) is not None
