@@ -1,6 +1,6 @@
 # Soccer prediction-market dataset pipeline
 
-This repository builds a synchronized research dataset that joins soccer match events with prediction-market trade and price timelines. v0.1 covers completed **2026/27 Premier League** and **UEFA Champions League** matches through 27 December 2026 (UTC).
+This repository builds a synchronized research dataset that joins soccer match events with prediction-market trade and price timelines. v0.1 covers completed **2026/27 Premier League** and **UEFA Champions League** matches through 27 December 2026 (UTC). v0.2 keeps those 278 matches and adds ESPN box scores, lineups, and causal in-play running state. Track B records live Polymarket and Kalshi order books with ESPN live stats for the Big 5 European leagues plus UCL and the Europa League.
 
 Each fixture is matched across three public sources:
 
@@ -62,6 +62,51 @@ These public Parquet tables are released on Hugging Face as [`JustinL55/soccer-p
 
 Review the upstream terms in [`docs/`](docs/) before collecting or sharing data, including [`docs/kalshi-dev.pdf`](docs/kalshi-dev.pdf) and [`docs/poly-tos.html`](docs/poly-tos.html).
 
+## v0.2 historical enrichment
+
+v0.2 is published on Hugging Face as [`JustinL55/soccer-prediction-markets`](https://huggingface.co/datasets/JustinL55/soccer-prediction-markets), tagged `v0.2`. The public release has **8 Parquet tables**:
+
+- `matches.parquet`
+- `contracts.parquet`
+- `match_events.parquet`
+- `polymarket_observations.parquet`
+- `event_windows_public.parquet`
+- `match_stats.parquet` — final ESPN box-score statistics for both teams in every match
+- `lineups.parquet` — starting lineups and listed substitutes
+- `joined_timeline_public.parquet` — every v0.1 column and row, plus causal running-state features computed only from ESPN events timestamped at or before each market observation (score, cards, substitutions, elapsed time, period, stoppage)
+
+The v0.2 validator runs **32/32** checks, including coverage of all 278 matches, unchanged original timeline columns, and zero lookahead. Load a table with `revision="v0.2"`.
+
+The enrichment pipeline lives in [`v0_2/`](v0_2/). Paths default to the repository root and can be overridden with CLI flags:
+
+```bash
+python v0_2/run_all.py
+python v0_2/fetch_espn.py --refresh
+python v0_2/build_stats.py --matches dataset_v0_1/public/matches.parquet --out dataset_v0_2
+python v0_2/build_timelines.py --src dataset_v0_1 --out dataset_v0_2
+python v0_2/validate_v0_2.py --v1 dataset_v0_1 --v2 dataset_v0_2
+```
+
+`v0_2/espn_cache/` and `dataset_v0_2/` are gitignored. Kalshi-inclusive v0.2 timelines stay under `dataset_v0_2/local_kalshi/`.
+
+## Track B live capture
+
+[`live_capture/recorder.py`](live_capture/recorder.py) records three streams per match, each stamped with local UTC receive time:
+
+- Polymarket CLOB WebSocket order book and trades, with a REST `/book` heartbeat
+- Kalshi public REST order-book snapshots (the Kalshi WebSocket requires authentication)
+- ESPN live summary and box-score stats every 15 seconds
+
+Enabled leagues in [`live_capture/leagues.json`](live_capture/leagues.json) are the Big 5 European leagues plus UCL and the Europa League: `epl`, `laliga`, `seriea`, `bundesliga`, `ligue1`, `ucl`, `europa`. Championship and MLS are listed and disabled.
+
+```bash
+python live_capture/recorder.py --leagues epl,ucl list --days 7
+python live_capture/recorder.py --leagues epl record --espn-id 401879192 --duration 20
+python live_capture/recorder.py --leagues epl,ucl,laliga,seriea,bundesliga,ligue1,europa daemon --pre-minutes 30 --exit-when-idle
+```
+
+Public capture files land under `live_capture/data/<league>/.../public/`. Kalshi order books land under `local_kalshi/` and stay local-only for Kalshi compliance; do not upload them to Hugging Face. See [`live_capture/README.md`](live_capture/README.md) for columns and layout.
+
 ## Repository layout
 
 ```
@@ -71,12 +116,14 @@ scripts/fetch_kalshi.py
 scripts/validate_dataset.py
 scripts/sm_http.py        shared HTTP, cache, and rate-limit helpers
 scripts/common.py         cached GET helper used by the original probe
+v0_2/                     ESPN box scores, lineups, causal timelines, 32-check validator
+live_capture/             Track B live recorder, league registry, and unit tests
 docs/                     Polymarket and Kalshi API notes and terms
 dataset_v0_1/validation_report.json
 tests/                    import, CLI, and validation checks
 ```
 
-Runtime directories created by the pipeline (`cache/`, `logs/`, `dataset_v0_1/public/`, `dataset_v0_1/local_kalshi/`) are gitignored.
+Runtime directories created by the pipeline (`cache/`, `logs/`, `dataset_v0_1/public/`, `dataset_v0_1/local_kalshi/`, `dataset_v0_2/`, `v0_2/espn_cache/`, `live_capture/data/`, `live_capture/smoke_test/`, and any `local_kalshi/` folder) are gitignored.
 
 ## Setup
 
@@ -136,15 +183,17 @@ Show CLI help:
 python scripts/build_historical.py --help
 python scripts/fetch_kalshi.py --help
 python scripts/validate_dataset.py --help
+python v0_2/run_all.py --help
+python live_capture/recorder.py --help
 ```
 
 ## Tests
 
 ```bash
-python -m pytest tests
+python -m pytest
 ```
 
-The suite checks module imports, CLI `--help` and argument parsing, the committed validation report, and schema helpers used by the validator.
+The suite checks module imports, CLI `--help` and argument parsing, the committed validation report, schema helpers used by the validator, v0.2 path defaults, and the 9 Track B live-capture unit tests.
 
 ## Data notes
 

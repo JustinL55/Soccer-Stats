@@ -1,0 +1,77 @@
+{
+  "_comment": "League registry for Track B live capture. Add a league by adding an entry: espn = ESPN soccer league slug, poly_series = Polymarket Gamma series_id, poly_slug_prefix = prefix of Polymarket match slugs (<prefix>-home-away-YYYY-MM-DD), kalshi_series = Kalshi game series ticker. Set enabled=false to keep an entry without recording it.",
+  "leagues": {
+    "epl": {
+      "name": "English Premier League",
+      "espn": "eng.1",
+      "poly_series": "10188",
+      "poly_slug_prefix": "epl",
+      "kalshi_series": "KXEPLGAME",
+      "enabled": true
+    },
+    "ucl": {
+      "name": "UEFA Champions League",
+      "espn": "uefa.champions",
+      "poly_series": "10204",
+      "poly_slug_prefix": "ucl",
+      "kalshi_series": "KXUCLGAME",
+      "enabled": true
+    },
+    "laliga": {
+      "name": "La Liga",
+      "espn": "esp.1",
+      "poly_series": "10193",
+      "poly_slug_prefix": "lal",
+      "kalshi_series": "KXLALIGAGAME",
+      "enabled": true
+    },
+    "seriea": {
+      "name": "Serie A",
+      "espn": "ita.1",
+      "poly_series": "10203",
+      "poly_slug_prefix": "sea",
+      "kalshi_series": "KXSERIEAGAME",
+      "enabled": true
+    },
+    "bundesliga": {
+      "name": "Bundesliga",
+      "espn": "ger.1",
+      "poly_series": "10194",
+      "poly_slug_prefix": "bun",
+      "kalshi_series": "KXBUNDESLIGAGAME",
+      "enabled": true
+    },
+    "ligue1": {
+      "name": "Ligue 1",
+      "espn": "fra.1",
+      "poly_series": "10195",
+      "poly_slug_prefix": "fl1",
+      "kalshi_series": "KXLIGUE1GAME",
+      "enabled": true
+    },
+    "championship": {
+      "name": "EFL Championship",
+      "espn": "eng.2",
+      "poly_series": "10355",
+      "poly_slug_prefix": "elc",
+      "kalshi_series": "KXEFLCHAMPIONSHIPGAME",
+      "enabled": false
+    },
+    "europa": {
+      "name": "UEFA Europa League",
+      "espn": "uefa.europa",
+      "poly_series": "10209",
+      "poly_slug_prefix": "uel",
+      "kalshi_series": "KXUELGAME",
+      "enabled": true
+    },
+    "mls": {
+      "name": "Major League Soccer",
+      "espn": "usa.1",
+      "poly_series": "10189",
+      "poly_slug_prefix": "mls",
+      "kalshi_series": "KXMLSGAME",
+      "enabled": false
+    }
+  }
+}

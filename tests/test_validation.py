@@ -219,5 +219,15 @@ def test_joined_timeline_is_backward_asof():
 
 def test_gitignore_excludes_local_and_raw_artifacts():
     text = (ROOT / ".gitignore").read_text()
-    for pattern in (".venv/", "cache/", "dataset_v0_1/local_kalshi/", "*.parquet"):
+    for pattern in (
+        ".venv/",
+        "cache/",
+        "dataset_v0_1/local_kalshi/",
+        "*.parquet",
+        "live_capture/data/",
+        "live_capture/smoke_test/",
+        "v0_2/espn_cache/",
+        "*.log",
+        "local_kalshi/",
+    ):
         assert pattern in text
