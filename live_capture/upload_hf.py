@@ -7,6 +7,10 @@ dataset: they are uploaded only to HF_KALSHI_PRIVATE_REPO (default
 JustinL55/soccer-prediction-markets-kalshi-private) after HfApi.repo_info
 confirms private is True. The check fails closed.
 
+Each run writes unique remote filenames so a later segment of the same match
+cannot overwrite an earlier capture. Files for a repo are batched into one
+create_commit.
+
 If HF_TOKEN is missing or empty, print a message and exit 0 so dry runs and
 PR smoke tests succeed without secrets.
 """
@@ -14,7 +18,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
+import secrets
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pyarrow as pa
@@ -38,6 +45,26 @@ def hf_token() -> str:
 
 def kalshi_private_repo() -> str:
     return (os.environ.get("HF_KALSHI_PRIVATE_REPO") or DEFAULT_KALSHI_REPO).strip() or DEFAULT_KALSHI_REPO
+
+
+def _safe_run_id(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "", value or "")[:64]
+    return cleaned or "run"
+
+
+def capture_run_id() -> str:
+    """Prefer GITHUB_RUN_ID; otherwise a short UTC/random suffix."""
+    github_id = (os.environ.get("GITHUB_RUN_ID") or "").strip()
+    if github_id:
+        return _safe_run_id(github_id)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"{stamp}_{secrets.token_hex(3)}"
+
+
+def upload_suffix(now: datetime | None = None, run_id: str | None = None) -> str:
+    now = now or datetime.now(timezone.utc)
+    ts = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"{ts}_{_safe_run_id(run_id or capture_run_id())}"
 
 
 def iter_match_dirs(data_root: Path) -> list[tuple[str, Path]]:
@@ -87,8 +114,13 @@ def compact_captures(data_root: Path) -> int:
     return compacted
 
 
-def public_upload_files(match_dir: Path) -> list[tuple[Path, str]]:
-    """Local path + path relative to the match dir for the public dataset.
+def _remote_name(local_name: str, suffix: str) -> str:
+    path = Path(local_name)
+    return f"{path.stem}_{suffix}{path.suffix}"
+
+
+def public_upload_files(match_dir: Path, suffix: str) -> list[tuple[Path, str]]:
+    """Local path + unique path relative to the match dir for the public dataset.
 
     Includes manifest.json and compacted public/*.parquet only. Never includes
     local_kalshi/, raw JSONL, or Parquet part files.
@@ -96,26 +128,26 @@ def public_upload_files(match_dir: Path) -> list[tuple[Path, str]]:
     files: list[tuple[Path, str]] = []
     manifest = match_dir / "manifest.json"
     if manifest.is_file():
-        files.append((manifest, "manifest.json"))
+        files.append((manifest, _remote_name("manifest.json", suffix)))
     public = match_dir / "public"
     if public.is_dir():
         for path in sorted(public.glob("*.parquet")):
             if path.is_file():
-                files.append((path, f"public/{path.name}"))
+                files.append((path, f"public/{_remote_name(path.name, suffix)}"))
     return files
 
 
-def kalshi_upload_files(match_dir: Path) -> list[tuple[Path, str]]:
-    """Local path + path relative to the match dir for the private Kalshi dataset."""
+def kalshi_upload_files(match_dir: Path, suffix: str) -> list[tuple[Path, str]]:
+    """Local path + unique path relative to the match dir for the private Kalshi dataset."""
     files: list[tuple[Path, str]] = []
     manifest = match_dir / "manifest.json"
     if manifest.is_file():
-        files.append((manifest, "manifest.json"))
+        files.append((manifest, _remote_name("manifest.json", suffix)))
     kalshi = match_dir / "local_kalshi"
     if kalshi.is_dir():
         for path in sorted(kalshi.glob("*.parquet")):
             if path.is_file():
-                files.append((path, f"local_kalshi/{path.name}"))
+                files.append((path, f"local_kalshi/{_remote_name(path.name, suffix)}"))
     return files
 
 
@@ -135,25 +167,43 @@ def assert_kalshi_repo_private(api, repo_id: str, token: str) -> None:
         )
 
 
-def _upload_files(api, repo_id: str, token: str, league: str, match_dir: Path,
-                  files: list[tuple[Path, str]], label: str) -> int:
-    uploaded = 0
-    prefix = f"live_capture/{league}/{match_dir.name}"
-    for local, rel in files:
-        path_in_repo = f"{prefix}/{rel}"
-        if "local_kalshi" in Path(rel).parts and label == "public":
-            raise RuntimeError(f"internal error: refused to add {rel} to the public upload")
-        api.upload_file(
-            path_or_fileobj=str(local),
-            path_in_repo=path_in_repo,
-            repo_id=repo_id,
-            repo_type="dataset",
-            token=token,
-            commit_message=f"Track B live capture ({label}): {league}/{match_dir.name}/{rel}",
-        )
-        uploaded += 1
-        print(f"uploaded {label}: {path_in_repo} -> {repo_id}")
-    return uploaded
+def _collect_repo_files(
+    matches: list[tuple[str, Path]],
+    suffix: str,
+    *,
+    public: bool,
+) -> list[tuple[Path, str]]:
+    collected: list[tuple[Path, str]] = []
+    for league, match_dir in matches:
+        files = public_upload_files(match_dir, suffix) if public else kalshi_upload_files(match_dir, suffix)
+        prefix = f"live_capture/{league}/{match_dir.name}"
+        for local, rel in files:
+            if public and ("local_kalshi" in Path(rel).parts or rel.endswith(".jsonl")):
+                raise RuntimeError(f"refusing to upload {rel} to the public dataset")
+            collected.append((local, f"{prefix}/{rel}"))
+    return collected
+
+
+def _commit_files(api, repo_id: str, token: str, files: list[tuple[Path, str]], label: str) -> int:
+    if not files:
+        return 0
+    from huggingface_hub import CommitOperationAdd
+
+    operations = [
+        CommitOperationAdd(path_in_repo=path_in_repo, path_or_fileobj=str(local))
+        for local, path_in_repo in files
+    ]
+    api.create_commit(
+        repo_id=repo_id,
+        operations=operations,
+        commit_message=f"Track B live capture ({label}): {len(operations)} file(s)",
+        repo_type="dataset",
+        token=token,
+    )
+    for _, path_in_repo in files:
+        print(f"queued {label}: {path_in_repo} -> {repo_id}")
+    print(f"committed {len(files)} {label} file(s) to {repo_id}")
+    return len(files)
 
 
 def upload_captures(
@@ -164,6 +214,7 @@ def upload_captures(
     public_repo: str = DEFAULT_PUBLIC_REPO,
     kalshi_repo: str | None = None,
     compact: bool = True,
+    run_suffix: str | None = None,
 ) -> dict:
     token = hf_token() if token is None else token.strip()
     if not token:
@@ -176,6 +227,7 @@ def upload_captures(
         api = HfApi(token=token)
 
     kalshi_repo = (kalshi_repo or kalshi_private_repo()).strip()
+    suffix = run_suffix or upload_suffix()
     if compact:
         n = compact_captures(data_root)
         print(f"compacted {n} table(s) under {data_root}")
@@ -183,20 +235,16 @@ def upload_captures(
     matches = iter_match_dirs(data_root)
     if not matches:
         print(f"no recorded match directories under {data_root}")
-        return {"skipped": False, "public_files": 0, "kalshi_files": 0, "matches": 0}
+        return {"skipped": False, "public_files": 0, "kalshi_files": 0, "matches": 0, "run_suffix": suffix}
 
-    public_count = 0
-    kalshi_jobs: list[tuple[str, Path, list[tuple[Path, str]]]] = []
-    for league, match_dir in matches:
-        public_files = public_upload_files(match_dir)
-        for _, rel in public_files:
-            if "local_kalshi" in Path(rel).parts or rel.endswith(".jsonl"):
-                raise RuntimeError(f"refusing to upload {rel} to the public dataset")
-        public_count += _upload_files(api, public_repo, token, league, match_dir, public_files, "public")
-        kfiles = kalshi_upload_files(match_dir)
-        if any(rel.startswith("local_kalshi/") for _, rel in kfiles):
-            kalshi_jobs.append((league, match_dir, kfiles))
+    public_files = _collect_repo_files(matches, suffix, public=True)
+    public_count = _commit_files(api, public_repo, token, public_files, "public")
 
+    kalshi_jobs = [
+        (league, match_dir)
+        for league, match_dir in matches
+        if any(rel.startswith("local_kalshi/") for _, rel in kalshi_upload_files(match_dir, suffix))
+    ]
     kalshi_count = 0
     if kalshi_jobs:
         if kalshi_repo == public_repo:
@@ -205,12 +253,12 @@ def upload_captures(
             )
         assert_kalshi_repo_private(api, kalshi_repo, token)
         print(f"verified {kalshi_repo} is private; uploading Kalshi captures")
-        for league, match_dir, kfiles in kalshi_jobs:
-            kalshi_count += _upload_files(api, kalshi_repo, token, league, match_dir, kfiles, "kalshi-private")
+        kalshi_files = _collect_repo_files(kalshi_jobs, suffix, public=False)
+        kalshi_count = _commit_files(api, kalshi_repo, token, kalshi_files, "kalshi-private")
 
     print(
         f"upload complete: {len(matches)} match dir(s), "
-        f"{public_count} public file(s), {kalshi_count} private Kalshi file(s)"
+        f"{public_count} public file(s), {kalshi_count} private Kalshi file(s), suffix={suffix}"
     )
     return {
         "skipped": False,
@@ -219,6 +267,7 @@ def upload_captures(
         "kalshi_files": kalshi_count,
         "public_repo": public_repo,
         "kalshi_repo": kalshi_repo,
+        "run_suffix": suffix,
     }
 
 

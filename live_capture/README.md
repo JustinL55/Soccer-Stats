@@ -38,6 +38,7 @@ python live_capture/recorder.py --leagues epl record --espn-id 401879192 --durat
 # Matchday daemon: starts each match 30 min before kickoff, stops ~3 min after ESPN full time
 # (hard stop 3.5 h after kickoff). Exits when nothing is live or upcoming in the next 12 h.
 python live_capture/recorder.py --leagues epl,ucl daemon --pre-minutes 30 --exit-when-idle
+python live_capture/recorder.py --leagues epl,ucl daemon --pre-minutes 30 --exit-when-idle --run-for 19800 --drain-hours 3.5
 ```
 
 Default output is `live_capture/data/`. Override with `--out`. The league registry defaults to `live_capture/leagues.json` and can be replaced with `--registry`.
@@ -56,15 +57,18 @@ After a capture, compact and upload with `HF_TOKEN` set:
 python live_capture/upload_hf.py
 ```
 
-- Public files (`manifest.json` and `public/*.parquet`) go to [`JustinL55/soccer-prediction-markets`](https://huggingface.co/datasets/JustinL55/soccer-prediction-markets) under `live_capture/<league>/<match_dir>/`.
-- Kalshi files (`manifest.json` and `local_kalshi/*.parquet`) go only to `HF_KALSHI_PRIVATE_REPO` (default `JustinL55/soccer-prediction-markets-kalshi-private`). The script calls `HfApi.repo_info` and uploads Kalshi data only when `private is True`. If the repo is missing, public, or the check fails, the Kalshi upload is refused.
+- Public files go to [`JustinL55/soccer-prediction-markets`](https://huggingface.co/datasets/JustinL55/soccer-prediction-markets) under `live_capture/<league>/<match_dir>/` as unique per-run names such as `manifest_<utc_ts>_<run_id>.json` and `public/polymarket_orderbook_<utc_ts>_<run_id>.parquet`.
+- Kalshi files go only to `HF_KALSHI_PRIVATE_REPO` (default `JustinL55/soccer-prediction-markets-kalshi-private`) with the same non-overwriting names under `local_kalshi/`. The script calls `HfApi.repo_info` and uploads Kalshi data only when `private is True`. If the repo is missing, public, or the check fails, the Kalshi upload is refused.
+- Each target repo receives at most one `create_commit` per run. `GITHUB_RUN_ID` is used as the run id when present.
 - If `HF_TOKEN` is missing or empty, the script prints a message and exits 0.
 
 ## GitHub Actions
 
 Two workflows run Track B in the cloud on GitHub-hosted Ubuntu runners.
 
-**Matchday capture** ([`.github/workflows/live-capture.yml`](../.github/workflows/live-capture.yml)) runs on a UTC schedule (`10:00`, `13:00`, `16:00`, `19:00`, `22:00`) and on `workflow_dispatch`. Each scheduled job starts `recorder.py daemon --exit-when-idle` with a 3.5 hour lookahead and a 5.5 hour runtime cap so the job stays under GitHub's 6 hour limit. Non-matchdays exit in seconds. After capture, Parquet is compacted and `upload_hf.py` runs with `if: always()`. `local_kalshi/` is never uploaded as a GitHub Actions artifact.
+**Matchday capture** ([`.github/workflows/live-capture.yml`](../.github/workflows/live-capture.yml)) runs on a UTC schedule (`10:17`, `13:17`, `16:17`, `19:17`, `22:17`) and on `workflow_dispatch`. Each scheduled job starts `recorder.py daemon --exit-when-idle` with a 3.5 hour lookahead and a 5.5 hour runtime cap so the job stays under GitHub's 6 hour limit. When `--run-for` is set, the daemon stops starting new matches once remaining runtime is below `--drain-hours` (default `--max-match-hours`) and then lets already-active matches finish. Non-matchdays exit in seconds. After capture, Parquet is compacted and `upload_hf.py` runs with `if: always()`. `local_kalshi/` is never uploaded as a GitHub Actions artifact.
+
+GitHub auto-disables scheduled workflows after 60 days without repository commits, which can happen during the summer off-season. Push a commit or re-enable the workflow in the Actions tab before the next matchday window if the schedule has gone quiet.
 
 **PR smoke test** ([`.github/workflows/live-capture-test.yml`](../.github/workflows/live-capture-test.yml)) runs on pull requests that touch `live_capture/**` or `.github/workflows/**`. It runs `pytest live_capture/tests`, then `recorder.py list --days 3`. If an enabled-league match is live or kicks off within 48 hours, it records one ESPN id for about 25 seconds (no upload) and prints Polymarket, Kalshi, and ESPN row counts so runner connectivity is visible in the check logs.
 

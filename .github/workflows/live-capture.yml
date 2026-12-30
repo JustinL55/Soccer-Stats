@@ -4,9 +4,10 @@ on:
   schedule:
     # European match windows in UTC. Each job is capped under GitHub's 6-hour
     # limit. --exit-when-idle makes non-matchdays finish in seconds.
-    # 10:00 early UK/continental kickoffs; 13:00 / 16:00 afternoon;
-    # 19:00 evening domestic + UCL/UEL; 22:00 late kickoffs and extra time.
-    - cron: "0 10,13,16,19,22 * * *"
+    # Off-peak minute :17 avoids top-of-the-hour GitHub Actions queue spikes.
+    # 10:17 early UK/continental kickoffs; 13:17 / 16:17 afternoon;
+    # 19:17 evening domestic + UCL/UEL; 22:17 late kickoffs and extra time.
+    - cron: "17 10,13,16,19,22 * * *"
   workflow_dispatch:
     inputs:
       mode:

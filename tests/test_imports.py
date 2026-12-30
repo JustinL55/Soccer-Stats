@@ -47,6 +47,7 @@ def test_pipeline_scripts_compile():
         "live_capture/writer.py",
         "live_capture/upload_hf.py",
         "live_capture/ci_live_smoke.py",
+        "live_capture/tests/test_daemon_drain.py",
     ):
         py_compile.compile(str(ROOT / rel), doraise=True)
 
