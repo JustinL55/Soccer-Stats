@@ -26,3 +26,4 @@ v0_2/espn_cache/
 live_capture/data/
 live_capture/smoke_test/
 live_capture/upcoming_7d.json
+live_capture/smoke_fixtures.json

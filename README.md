@@ -105,7 +105,7 @@ python live_capture/recorder.py --leagues epl record --espn-id 401879192 --durat
 python live_capture/recorder.py --leagues epl,ucl,laliga,seriea,bundesliga,ligue1,europa daemon --pre-minutes 30 --exit-when-idle
 ```
 
-Public capture files land under `live_capture/data/<league>/.../public/`. Kalshi order books land under `local_kalshi/` and stay local-only for Kalshi compliance; do not upload them to Hugging Face. See [`live_capture/README.md`](live_capture/README.md) for columns and layout.
+Public capture files land under `live_capture/data/<league>/.../public/`. Kalshi order books land under `local_kalshi/` and stay off the public Hugging Face dataset; `live_capture/upload_hf.py` uploads them only to a private Kalshi dataset after verifying the repo is private. GitHub Actions can run the matchday daemon and a PR connectivity smoke test. See [`live_capture/README.md`](live_capture/README.md) for columns, layout, and the `HF_TOKEN` secret.
 
 ## Repository layout
 
@@ -117,7 +117,7 @@ scripts/validate_dataset.py
 scripts/sm_http.py        shared HTTP, cache, and rate-limit helpers
 scripts/common.py         cached GET helper used by the original probe
 v0_2/                     ESPN box scores, lineups, causal timelines, 32-check validator
-live_capture/             Track B live recorder, league registry, and unit tests
+live_capture/             Track B live recorder, Hugging Face upload, league registry, and unit tests
 docs/                     Polymarket and Kalshi API notes and terms
 dataset_v0_1/validation_report.json
 tests/                    import, CLI, and validation checks
@@ -193,7 +193,7 @@ python live_capture/recorder.py --help
 python -m pytest
 ```
 
-The suite checks module imports, CLI `--help` and argument parsing, the committed validation report, schema helpers used by the validator, v0.2 path defaults, and the 9 Track B live-capture unit tests.
+The suite checks module imports, CLI `--help` and argument parsing, the committed validation report, schema helpers used by the validator, v0.2 path defaults, and the Track B live-capture unit tests (recorder plus Hugging Face upload compliance).
 
 ## Data notes
 
