@@ -45,10 +45,13 @@ def test_pipeline_scripts_compile():
         "live_capture/books.py",
         "live_capture/espn_live.py",
         "live_capture/writer.py",
+        "live_capture/upload_hf.py",
+        "live_capture/ci_live_smoke.py",
+        "live_capture/tests/test_daemon_drain.py",
     ):
         py_compile.compile(str(ROOT / rel), doraise=True)
 
 
 def test_python_dependencies_import():
-    for name in ("numpy", "pandas", "pyarrow", "requests", "websockets", "duckdb"):
+    for name in ("numpy", "pandas", "pyarrow", "requests", "websockets", "duckdb", "huggingface_hub"):
         assert importlib.import_module(name) is not None

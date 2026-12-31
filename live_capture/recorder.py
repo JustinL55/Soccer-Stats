@@ -337,11 +337,40 @@ def cmd_record(args):
     print(json.dumps(results, indent=2, default=str))
 
 
+def drain_buffer_seconds(run_for, drain_hours, max_match_hours) -> float | None:
+    """Seconds of remaining runtime required before the daemon may start a new match."""
+    if not run_for:
+        return None
+    hours = max_match_hours if drain_hours is None else drain_hours
+    return float(hours) * 3600.0
+
+
+def remaining_runtime_seconds(started_mono: float, run_for, now_mono: float) -> float | None:
+    if run_for is None:
+        return None
+    return float(run_for) - (now_mono - started_mono)
+
+
+def accepting_new_matches(remaining, drain_seconds) -> bool:
+    """False once --run-for is set and remaining runtime is below the drain buffer."""
+    if remaining is None:
+        return True
+    if drain_seconds is None:
+        return remaining > 0
+    return remaining >= drain_seconds
+
+
+def should_exit_after_drain(allow_new: bool, active_count: int) -> bool:
+    """Exit once new matches are refused and every already-active match has finished."""
+    return (not allow_new) and active_count == 0
+
+
 def cmd_daemon(args):
     reg = select_leagues(load_registry(args.registry), args.leagues)
     out = Path(args.out)
     pre = timedelta(minutes=args.pre_minutes)
     max_len = timedelta(hours=args.max_match_hours)
+    drain_s = drain_buffer_seconds(args.run_for, getattr(args, "drain_hours", None), args.max_match_hours)
 
     async def main():
         stop_event = asyncio.Event()
@@ -349,26 +378,36 @@ def cmd_daemon(args):
         active: dict[str, asyncio.Task] = {}
         done: set[str] = set()
         started = time.monotonic()
+        drain_logged = False
         log.info("daemon: leagues=%s out=%s pre=%s min lookahead=%sh", ",".join(reg), out, args.pre_minutes, args.lookahead_hours)
+        if args.run_for:
+            log.info("daemon: run-for=%.0fs drain-buffer=%.0fs", args.run_for, drain_s or 0.0)
         while not stop_event.is_set():
             now = utcnow()
+            remaining = remaining_runtime_seconds(started, args.run_for, time.monotonic())
+            allow_new = accepting_new_matches(remaining, drain_s)
             try:
                 fx = await asyncio.to_thread(discover, reg, now - max_len, now + timedelta(hours=args.lookahead_hours))
             except Exception as ex:
                 log.warning("discovery failed: %r", ex)
                 fx = []
-            for f in fx:
-                mid = f["match_id"]
-                if mid in active or mid in done:
-                    continue
-                ko = parse_utc(f["kickoff_utc"])
-                if f.get("completed") or f.get("status_state") == "post":
-                    continue
-                if ko - pre <= now <= ko + max_len and (f.get("polymarket") or f.get("kalshi")):
-                    rec = MatchRecorder(f, out, kalshi_interval=args.kalshi_interval, espn_interval=args.espn_interval,
-                                        snapshot_interval=args.snapshot_interval, stop_at=ko + max_len)
-                    active[mid] = asyncio.create_task(rec.run(None, True, stop_event))
-                    log.info("daemon: started %s (%s vs %s)", mid, f["home_team"], f["away_team"])
+            if allow_new:
+                for f in fx:
+                    mid = f["match_id"]
+                    if mid in active or mid in done:
+                        continue
+                    ko = parse_utc(f["kickoff_utc"])
+                    if f.get("completed") or f.get("status_state") == "post":
+                        continue
+                    if ko - pre <= now <= ko + max_len and (f.get("polymarket") or f.get("kalshi")):
+                        rec = MatchRecorder(f, out, kalshi_interval=args.kalshi_interval, espn_interval=args.espn_interval,
+                                            snapshot_interval=args.snapshot_interval, stop_at=ko + max_len)
+                        active[mid] = asyncio.create_task(rec.run(None, True, stop_event))
+                        log.info("daemon: started %s (%s vs %s)", mid, f["home_team"], f["away_team"])
+            elif not drain_logged:
+                log.info("daemon: drain mode, remaining %.0fs < buffer %.0fs; not starting new matches",
+                         remaining or 0.0, drain_s or 0.0)
+                drain_logged = True
             log.info("daemon: %d fixtures in window, %d recording, %d finished", len(fx), len(active), len(done))
             for mid, t in list(active.items()):
                 if t.done():
@@ -376,20 +415,21 @@ def cmd_daemon(args):
                     active.pop(mid)
                     if t.exception():
                         log.error("recorder %s failed: %r", mid, t.exception())
+            if should_exit_after_drain(allow_new, len(active)):
+                log.info("daemon: drain complete, exiting")
+                break
             if args.exit_when_idle and not active and time.monotonic() - started > 60:
                 # nothing live and nothing starting within the lookahead window
                 upcoming = [f for f in fx if not f.get("completed") and parse_utc(f["kickoff_utc"]) - pre > utcnow()]
                 if not upcoming:
                     log.info("daemon: idle, exiting")
                     break
-            if args.run_for and time.monotonic() - started > args.run_for:
-                stop_event.set()
-                break
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=args.discovery_interval)
             except asyncio.TimeoutError:
                 pass
         if active:
+            # SIGINT/SIGTERM still stops recorders via stop_event; drain lets them finish first.
             await asyncio.gather(*active.values(), return_exceptions=True)
 
     asyncio.run(main())
@@ -433,7 +473,8 @@ def build_parser():
     pd.add_argument("--lookahead-hours", type=float, default=12.0)
     pd.add_argument("--discovery-interval", type=float, default=300.0)
     pd.add_argument("--exit-when-idle", action="store_true", help="exit when no match is live or upcoming in the lookahead window")
-    pd.add_argument("--run-for", type=float, default=None, help="stop the daemon after this many seconds")
+    pd.add_argument("--run-for", type=float, default=None, help="runtime budget in seconds; stop starting new matches once remaining time is below --drain-hours")
+    pd.add_argument("--drain-hours", type=float, default=None, help="remaining hours required to start a new match when --run-for is set (default: --max-match-hours)")
     pd.add_argument("--kalshi-interval", type=float, default=1.5)
     pd.add_argument("--espn-interval", type=float, default=15.0)
     pd.add_argument("--snapshot-interval", type=float, default=30.0)
